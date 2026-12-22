@@ -4,6 +4,7 @@ from bpy.props import StringProperty, BoolProperty
 from bpy.types import Operator, Panel
 
 from .hooks import add_post_generate_callback, remove_post_generate_callback
+from .postprocess import find_def_parent
 
 # ------------------------------------------------------------------------
 # Helpers
@@ -250,6 +251,64 @@ def unlock_and_disable_constraints(obj, keep_keyword):
             c.mute = True
 
 
+def reparent_to_def_chain(obj):
+    """
+    Temporarily parent deform bones to deform bones, if their parent is not
+    already a DEF bone. Returns the original state for restore_parents().
+    """
+    original = {}
+    bpy.ops.object.mode_set(mode='EDIT')
+    edit_bones = obj.data.edit_bones
+
+    for bone in edit_bones:
+        if not bone.use_deform or not bone.name.startswith('DEF-'):
+            continue
+        if bone.parent is not None and bone.parent.name.startswith('DEF-'):
+            continue
+
+        # Follow the ORG hierarchy. Bones without ORG counterpart
+        # start at their current parent.
+        orgbone = edit_bones.get('ORG-' + bone.name.removeprefix('DEF-'))
+        defparent = find_def_parent(
+            edit_bones, orgbone or bone, search_ancestors=True, skip=bone)
+
+        if defparent is None:
+            continue
+        # Never create a parenting cycle
+        if bone in defparent.parent_recursive:
+            continue
+
+        original[bone.name] = {
+            "parent": bone.parent.name if bone.parent else "",
+            "use_connect": bone.use_connect,
+        }
+        # A connected bone would snap its head to the new parent's tail
+        bone.use_connect = False
+        bone.parent = defparent
+
+    bpy.ops.object.mode_set(mode='POSE')
+    return original
+
+
+def restore_parents(original, obj):
+    """Undo reparent_to_def_chain()."""
+    if not original:
+        return
+
+    bpy.ops.object.mode_set(mode='EDIT')
+    edit_bones = obj.data.edit_bones
+
+    for name, data in original.items():
+        bone = edit_bones.get(name)
+        if bone is None:
+            continue
+        bone.use_connect = False
+        bone.parent = edit_bones.get(data["parent"]) if data["parent"] else None
+        bone.use_connect = bool(data["use_connect"])
+
+    bpy.ops.object.mode_set(mode='POSE')
+
+
 # ------------------------------------------------------------------------
 # Operator
 # ------------------------------------------------------------------------
@@ -302,13 +361,25 @@ class RIGIFY_OT_toggle_weight_paint_mode(Operator):
             keep_kw = self.keep_keyword
             unlock_and_disable_constraints(obj, keep_kw)
 
-            # 3) Mark active
+            # 3) Temporarily build a DEF hierarchy
+            original_parents = reparent_to_def_chain(obj)
+            # fetch again, the mode switch may invalidate the reference
+            state = get_create_wp_state_container(arm)
+            state["parents"] = original_parents
+
+            # 4) Mark active
             set_wp_mode_flag(state, True)
         else:
             # EXIT weight paint mode
             if not state:
                 self.report({'ERROR'}, "RIGIFY_OT_toggle_weight_paint_mode: Internal error")
                 return {'CANCELLED'}
+
+            # 0) Restore the original parents
+            parents = state.get("parents")
+            if parents:
+                restore_parents(parents.to_dict(), obj)
+                state = get_create_wp_state_container(arm)
 
             # 1) Restore bone collections
             restore_bone_collection_state(state, arm)

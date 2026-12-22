@@ -70,6 +70,8 @@ The default constraint keep keyword is:
 
 Constraints containing this text in their name are left enabled while entering weight-paint mode.
 
+Now also supports the original Rigify rig not modified by **Rig Post-Processing**.
+
 #### Edit Bone Widgets
 
 **Edit Bone Widget** allows the custom widget assigned to the active pose bone to be made visible and opened directly in Edit Mode. The relevant widget collections are temporarily unhidden and their state is remembered so they can subsequently be hidden again.

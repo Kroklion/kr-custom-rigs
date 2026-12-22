@@ -143,21 +143,44 @@ def clear_ik_stretch_rig(armature, rigs):
             bone_object.ik_stretch = 0
 
 
+def find_def_parent(edit_bones, bone, search_ancestors=False, skip=None):
+    """
+    Return the DEF bone matching the parent of 'bone' (usually an ORG bone),
+    or None.
+
+    search_ancestors: if the direct parent has no DEF bone (e.g. ORG-face),
+    keep walking up the hierarchy.
+    skip: DEF bone which must not be returned (the bone being reparented).
+    """
+    parent = bone.parent
+
+    while parent is not None:
+        def_name = "DEF-" + \
+            parent.name.removeprefix('DEF-').removeprefix('ORG-')
+        defparent = edit_bones.get(def_name)
+        if defparent is not None and defparent != skip:
+            return defparent
+        if not search_ancestors:
+            break
+        parent = parent.parent
+
+    return None
+
+
 def reparent_base_deform(rig, armature):
     deform_name = "DEF-" + rig.base_bone.removeprefix('ORG-')
     defbone = armature.data.edit_bones.get(deform_name)
     orgbone = armature.data.edit_bones.get(rig.base_bone)
-    orgparent = orgbone.parent
 
-    if defbone is not None and orgparent is not None:
-        defparent_name = "DEF-" + orgparent.name.removeprefix('ORG-')
-        defparent = armature.data.edit_bones.get(defparent_name)
+    if defbone is not None:
+        defparent = find_def_parent(armature.data.edit_bones, orgbone)
         if defparent is not None:
             old_parent = defbone.parent
             defbone.parent = defparent
             # print(
             #     f"Bone: {defbone.name}, old parent {old_parent.name}, new {defparent.name}")
-            return (defbone.name, old_parent.name)
+            if old_parent is not None:
+                return (defbone.name, old_parent.name)
 
 
 def pose_bone_has_transform_driver(armature, bone_name):
